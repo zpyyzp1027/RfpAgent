@@ -5,33 +5,25 @@ import logging
 import shutil
 import tempfile
 import time
-from collections import Counter
 from pathlib import Path
 from typing import Optional
 
 from pydantic import BaseModel
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Query, Request
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from rfp_agent.config import AppConfig
-from rfp_agent.models import MatchLevel, MatchResult
 from rfp_agent.parser.template_loader import load_template, list_templates
-from rfp_agent.parser.excel_parser import ExcelParser, SoftBankParser
-from rfp_agent.parser.normalizer import normalize_case_id
 from rfp_agent.kb.store import KnowledgeStore
 from rfp_agent.kb.vector_store import VectorStore
 from rfp_agent.kb.importer import Importer
-from rfp_agent.engine.matcher import Matcher
-from rfp_agent.engine.confidence import compute_confidence
 from rfp_agent.engine.llm_engine import (
     AVAILABLE_MODELS,
     DEFAULT_MODEL,
     create_llm,
-    CHAT_SYSTEM_PROMPT,
 )
-from rfp_agent.output.excel_writer import ExcelWriter
-from rfp_agent.output.report import generate_report
+from rfp_agent.services.answering import answer_rfp
 from rfp_agent.web.tasks import TaskManager, TaskStatus
 
 # ---------------------------------------------------------------------------
@@ -196,248 +188,225 @@ async def _run_answer(task):
         tpl = load_template(task.template)
         config.ensure_dirs()
 
-        # --- Parse ---
-        task.status = TaskStatus.PARSING
-        task.progress_msg = "正在解析标书..."
-        logger.info("[%s] Phase: PARSING %s", task.task_id, input_path.name)
-        task.log_info(f"开始解析: {input_path.name}")
-
-        def _parse():
-            if tpl.columns.case_id == "__row_based__":
-                parser = SoftBankParser(input_path, tpl)
-            else:
-                parser = ExcelParser(input_path, tpl)
-            parser.open()
-            return parser, parser.parse()
-
-        t0 = time.time()
-        parser, cases = await asyncio.to_thread(_parse)
-        t_parse = time.time() - t0
-        task.total_cases = len(cases)
-        task.progress_msg = f"解析完成：{len(cases)} 条 case"
-        logger.info("[%s] Parsed %d cases in %.1fs", task.task_id, len(cases), t_parse)
-        task.log_info(f"解析完成: {len(cases)} 条 case（{t_parse:.1f}s）")
-
-        # --- Match + Deep search (runs in thread pool) ---
-        task.status = TaskStatus.MATCHING
-        task.progress_msg = "正在匹配知识库..."
-        logger.info("[%s] Phase: MATCHING", task.task_id)
-        task.log_info("开始匹配知识库...")
-
-        def _match_and_search():
-            with KnowledgeStore(config.db_path) as store:
-                vs = VectorStore(config.chroma_dir)
-                vs.open()
-                matcher = Matcher(store, vs)
-
-                t_m0 = time.time()
-
-                def _on_progress(done, total, exact_cnt):
-                    task.matched = exact_cnt
-                    task.progress_msg = f"匹配中 {done}/{total}（精确 {exact_cnt}）..."
-                    # Log at intervals
-                    if done == total or done % 500 == 0:
-                        elapsed = time.time() - t_m0
-                        logger.info(
-                            "[%s] Match progress: %d/%d exact=%d (%.1fs)",
-                            task.task_id, done, total, exact_cnt, elapsed,
-                        )
-                        task.log_info(f"Phase1 匹配进度: {done}/{total}（精确 {exact_cnt}，{elapsed:.1f}s）")
-
-                results = matcher.match_batch(cases, on_progress=_on_progress)
-
-                t_phase1 = time.time() - t_m0
-                exact_count = sum(1 for r in results if r.match_level == MatchLevel.EXACT)
-                fuzzy_count = sum(1 for r in results if r.match_level == MatchLevel.FUZZY_ID)
-                semantic_count = sum(1 for r in results if r.match_level in (MatchLevel.SEMANTIC_HIGH, MatchLevel.SEMANTIC_MID))
-                new_count_phase1 = sum(1 for r in results if r.match_level == MatchLevel.NEW_CASE)
-                task.matched = exact_count
-                task.progress_msg = f"匹配完成：{exact_count} 精确匹配"
-                logger.info(
-                    "[%s] Phase1 done (%.1fs): exact=%d fuzzy=%d semantic=%d unmatched=%d",
-                    task.task_id, t_phase1, exact_count, fuzzy_count, semantic_count, new_count_phase1,
-                )
-                task.log_info(
-                    f"Phase1 完成 ({t_phase1:.1f}s): 精确={exact_count}, 模糊ID={fuzzy_count}, "
-                    f"语义={semantic_count}, 未匹配={new_count_phase1}"
-                )
-
-                # Deep search (batch)
-                task.status = TaskStatus.DEEP_SEARCH
-                diff_cases = [
-                    (i, r) for i, r in enumerate(results)
-                    if r.match_level in (MatchLevel.NEW_CASE, MatchLevel.SEMANTIC_MID)
-                ]
-                if diff_cases:
-                    task.progress_msg = f"深度搜索 {len(diff_cases)} 条未匹配..."
-                    logger.info("[%s] Phase: DEEP_SEARCH — %d cases", task.task_id, len(diff_cases))
-                    task.log_info(f"开始深度搜索: {len(diff_cases)} 条待搜索")
-
-                    t_d0 = time.time()
-                    query_texts = [r.source_case.requirement_text for _, r in diff_cases]
-                    all_hits = vs.search_batch(query_texts, n_results=5)
-
-                    ref_count = 0
-                    for (idx, r), hits in zip(diff_cases, all_hits):
-                        if hits:
-                            best_id, best_score = hits[0]
-                            if best_score >= 0.3:
-                                matched_cases = store.find_exact(
-                                    normalize_case_id(best_id)
-                                )
-                                if matched_cases:
-                                    best_case = matched_cases[0]
-                                    results[idx] = MatchResult(
-                                        source_case=r.source_case,
-                                        matched_case=best_case,
-                                        match_level=MatchLevel.SEMANTIC_REF,
-                                        confidence=compute_confidence(
-                                            MatchLevel.SEMANTIC_REF, best_score
-                                        ),
-                                        similarity_score=best_score,
-                                        notes=(
-                                            f"Ref from KB (score={best_score:.3f}): "
-                                            f"{best_case.case_id} | {best_case.response_status}"
-                                        ),
-                                    )
-                                    ref_count += 1
-                    t_deep = time.time() - t_d0
-                    task.ref_from_kb = ref_count
-                    task.progress_msg = f"深度搜索完成：{ref_count} 条参考匹配"
-                    logger.info(
-                        "[%s] Deep search done (%.1fs): ref=%d new=%d",
-                        task.task_id, t_deep, ref_count, len(diff_cases) - ref_count,
-                    )
-                    task.log_info(f"深度搜索完成 ({t_deep:.1f}s): 参考匹配={ref_count}, 仍未匹配={len(diff_cases) - ref_count}")
-                else:
-                    logger.info("[%s] Deep search skipped — no unmatched cases", task.task_id)
-                    task.log_info("无需深度搜索（全部已匹配）")
-
-                new_count = sum(
-                    1 for r in results if r.match_level == MatchLevel.NEW_CASE
-                )
-                task.new_cases = new_count
-                task.progress_msg = (
-                    f"匹配 {exact_count} / 参考 {task.ref_from_kb} / 新增 {new_count}"
-                )
-                return results, matcher, vs
-
-        results, matcher, vs = await asyncio.to_thread(_match_and_search)
-
-        # --- LLM inference ---
-        new_count = task.new_cases
-        if task.use_llm and new_count > 0:
-            task.status = TaskStatus.LLM_INFERENCE
-            task.progress_msg = f"LLM 推理 {new_count} 条新增 case..."
-            logger.info("[%s] Phase: LLM_INFERENCE — %d cases, model=%s", task.task_id, new_count, task.model_key)
-            task.log_info(f"开始 LLM 推理: {new_count} 条新增 case（模型: {task.model_key}）")
-
-            t_llm0 = time.time()
-            llm = create_llm(task.model_key)
-            llm_count = 0
-            new_indices = [
-                (i, r) for i, r in enumerate(results)
-                if r.match_level == MatchLevel.NEW_CASE
-            ]
-            llm_errors = 0
-            for idx, r in new_indices:
-                try:
-                    similar = []
-                    hits = matcher.deep_search(r.source_case, n_results=3)
-                    for hit_case, _ in hits:
-                        similar.append(hit_case)
-                    result = llm.infer(r.source_case, similar)
-                    results[idx] = result
-                except Exception as llm_exc:
-                    llm_errors += 1
-                    logger.warning("[%s] LLM failed for %s: %s", task.task_id, r.source_case.case_id, llm_exc)
-                    task.log_warn(f"LLM 推理失败: {r.source_case.case_id} — {_friendly_llm_error(llm_exc)}")
-                    if llm_errors >= 3:
-                        logger.warning("[%s] Too many LLM errors, skipping remaining", task.task_id)
-                        task.log_warn("连续失败过多，跳过剩余 LLM 推理")
-                        break
-                llm_count += 1
-                task.progress_msg = f"LLM 推理中 {llm_count}/{new_count}..."
-                logger.info("[%s] LLM inferred %d/%d: %s", task.task_id, llm_count, new_count, r.source_case.case_id)
-                task.log_info(f"LLM 推理 {llm_count}/{new_count}: {r.source_case.case_id}")
-
-            t_llm = time.time() - t_llm0
-            task.llm_inferred = llm_count
-            task.new_cases = sum(1 for r in results if r.match_level == MatchLevel.NEW_CASE)
-            logger.info("[%s] LLM done (%.1fs): inferred=%d", task.task_id, t_llm, llm_count)
-            task.log_info(f"LLM 推理完成 ({t_llm:.1f}s): 推理={llm_count}")
-        elif task.use_llm:
-            logger.info("[%s] LLM skipped — no new cases", task.task_id)
-            task.log_info("无需 LLM 推理（无新增 case）")
-        else:
-            logger.info("[%s] LLM disabled by user", task.task_id)
-            task.log_info("LLM 推理已关闭")
-
-        # --- Write output ---
-        task.status = TaskStatus.WRITING
-        task.progress_msg = "正在生成输出文件..."
-        logger.info("[%s] Phase: WRITING", task.task_id)
-        task.log_info("开始生成输出文件...")
-
         out_dir = OUTPUT_DIR / task.task_id
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        answered_name = f"answered_{input_path.name}"
-        diff_name = f"diff_{input_path.name}"
-        report_name = f"report_{input_path.stem}.txt"
+        def _update_counts(summary: dict):
+            task.matched = summary.get("exact", 0)
+            task.ref_from_kb = summary.get("semantic_ref", 0)
+            task.new_cases = summary.get("new_case", 0)
+            task.llm_inferred = summary.get("llm_inferred", 0)
 
-        answered_path = out_dir / answered_name
-        diff_path = out_dir / diff_name
-        report_path = out_dir / report_name
+        def _on_event(event: str, payload: dict):
+            if event == "parse_start":
+                task.status = TaskStatus.PARSING
+                task.progress_msg = "正在解析标书..."
+                logger.info("[%s] Phase: PARSING %s", task.task_id, input_path.name)
+                task.log_info(f"开始解析: {input_path.name}")
+            elif event == "parse_complete":
+                task.total_cases = payload["total_cases"]
+                task.progress_msg = f"解析完成：{task.total_cases} 条 case"
+                logger.info(
+                    "[%s] Parsed %d cases in %.1fs",
+                    task.task_id,
+                    task.total_cases,
+                    payload["elapsed"],
+                )
+                task.log_info(
+                    f"解析完成: {task.total_cases} 条 case（{payload['elapsed']:.1f}s）"
+                )
+            elif event == "match_start":
+                task.status = TaskStatus.MATCHING
+                task.progress_msg = "正在匹配知识库..."
+                logger.info("[%s] Phase: MATCHING", task.task_id)
+                task.log_info("开始匹配知识库...")
+            elif event == "match_progress":
+                done = payload["done"]
+                total = payload["total"]
+                exact_count = payload["exact_count"]
+                task.matched = exact_count
+                task.progress_msg = f"匹配中 {done}/{total}（精确/模糊 {exact_count}）..."
+                if done == total or done % 500 == 0:
+                    logger.info(
+                        "[%s] Match progress: %d/%d exact_or_fuzzy=%d (%.1fs)",
+                        task.task_id,
+                        done,
+                        total,
+                        exact_count,
+                        payload["elapsed"],
+                    )
+                    task.log_info(
+                        f"Phase1 匹配进度: {done}/{total}"
+                        f"（精确/模糊 {exact_count}，{payload['elapsed']:.1f}s）"
+                    )
+            elif event == "match_complete":
+                summary = payload["summary"]
+                _update_counts(summary)
+                semantic_count = summary.get("semantic_high", 0) + summary.get("semantic_mid", 0)
+                task.progress_msg = f"匹配完成：{task.matched} 精确匹配"
+                logger.info(
+                    "[%s] Phase1 done (%.1fs): exact=%d fuzzy=%d semantic=%d unmatched=%d",
+                    task.task_id,
+                    payload["elapsed"],
+                    summary.get("exact", 0),
+                    summary.get("fuzzy_id", 0),
+                    semantic_count,
+                    summary.get("new_case", 0),
+                )
+                task.log_info(
+                    f"Phase1 完成 ({payload['elapsed']:.1f}s): "
+                    f"精确={summary.get('exact', 0)}, 模糊ID={summary.get('fuzzy_id', 0)}, "
+                    f"语义={semantic_count}, 未匹配={summary.get('new_case', 0)}"
+                )
+            elif event == "deep_search_start":
+                task.status = TaskStatus.DEEP_SEARCH
+                task.progress_msg = f"深度搜索 {payload['total_cases']} 条未匹配..."
+                logger.info(
+                    "[%s] Phase: DEEP_SEARCH — %d cases",
+                    task.task_id,
+                    payload["total_cases"],
+                )
+                task.log_info(f"开始深度搜索: {payload['total_cases']} 条待搜索")
+            elif event == "deep_search_complete":
+                task.ref_from_kb = payload["ref_count"]
+                task.new_cases = payload["new_count"]
+                task.progress_msg = f"深度搜索完成：{task.ref_from_kb} 条参考匹配"
+                logger.info(
+                    "[%s] Deep search done (%.1fs): ref=%d new=%d",
+                    task.task_id,
+                    payload["elapsed"],
+                    task.ref_from_kb,
+                    task.new_cases,
+                )
+                task.log_info(
+                    f"深度搜索完成 ({payload['elapsed']:.1f}s): "
+                    f"参考匹配={task.ref_from_kb}, 仍未匹配={task.new_cases}"
+                )
+            elif event == "deep_search_skipped":
+                logger.info("[%s] Deep search skipped — no unmatched cases", task.task_id)
+                task.log_info("无需深度搜索（全部已匹配）")
+            elif event == "llm_start":
+                task.status = TaskStatus.LLM_INFERENCE
+                task.progress_msg = f"LLM 推理 {payload['total_cases']} 条新增 case..."
+                logger.info(
+                    "[%s] Phase: LLM_INFERENCE — %d cases, model=%s",
+                    task.task_id,
+                    payload["total_cases"],
+                    payload["model_key"],
+                )
+                task.log_info(
+                    f"开始 LLM 推理: {payload['total_cases']} 条新增 case"
+                    f"（模型: {payload['model_key']}）"
+                )
+            elif event == "llm_progress":
+                task.llm_inferred = payload["done"]
+                task.progress_msg = (
+                    f"LLM 推理中 {payload['done']}/{payload['total']}..."
+                )
+                logger.info(
+                    "[%s] LLM inferred %d/%d: %s",
+                    task.task_id,
+                    payload["done"],
+                    payload["total"],
+                    payload["case_id"],
+                )
+                task.log_info(
+                    f"LLM 推理 {payload['done']}/{payload['total']}: {payload['case_id']}"
+                )
+            elif event == "llm_error":
+                friendly = _friendly_llm_error(Exception(payload["error"]))
+                logger.warning(
+                    "[%s] LLM failed for %s: %s",
+                    task.task_id,
+                    payload["case_id"],
+                    payload["error"],
+                )
+                task.log_warn(f"LLM 推理失败: {payload['case_id']} — {friendly}")
+            elif event == "llm_aborted":
+                logger.warning("[%s] Too many LLM errors, skipping remaining", task.task_id)
+                task.log_warn("连续失败过多，跳过剩余 LLM 推理")
+            elif event == "llm_complete":
+                task.llm_inferred = payload["inferred"]
+                logger.info(
+                    "[%s] LLM done (%.1fs): inferred=%d errors=%d",
+                    task.task_id,
+                    payload["elapsed"],
+                    payload["inferred"],
+                    payload["errors"],
+                )
+                task.log_info(
+                    f"LLM 推理完成 ({payload['elapsed']:.1f}s): "
+                    f"推理={payload['inferred']}, 失败={payload['errors']}"
+                )
+            elif event == "llm_skipped":
+                if payload.get("reason") == "no_new_cases":
+                    logger.info("[%s] LLM skipped — no new cases", task.task_id)
+                    task.log_info("无需 LLM 推理（无新增 case）")
+                else:
+                    logger.info("[%s] LLM disabled by user", task.task_id)
+                    task.log_info("LLM 推理已关闭")
+            elif event == "write_start":
+                task.status = TaskStatus.WRITING
+                task.progress_msg = "正在生成输出文件..."
+                logger.info("[%s] Phase: WRITING", task.task_id)
+                task.log_info("开始生成输出文件...")
+            elif event == "write_complete":
+                task.output_answered = payload["answered_path"]
+                task.output_report = payload["report_path"]
+                if payload.get("diff_path"):
+                    task.output_diff = payload["diff_path"]
+                logger.info(
+                    "[%s] Output written (%.1fs): %s",
+                    task.task_id,
+                    payload["elapsed"],
+                    Path(payload["answered_path"]).name,
+                )
+                task.log_info(
+                    f"输出文件生成完成 ({payload['elapsed']:.1f}s): "
+                    f"{Path(payload['answered_path']).name}"
+                )
+            elif event == "match_pipeline_complete":
+                _update_counts(payload["summary"])
+                task.progress_msg = (
+                    f"匹配 {task.matched} / 参考 {task.ref_from_kb} / 新增 {task.new_cases}"
+                )
 
-        def _write_output():
-            writer = ExcelWriter(
-                source_path=input_path,
-                output_path=answered_path,
+        def _run_pipeline():
+            return answer_rfp(
+                input_path=input_path,
                 template=tpl,
-                header_row=parser.header_row if hasattr(parser, 'header_row') else tpl.header_row,
-                column_map=parser.column_map if hasattr(parser, 'column_map') else {},
+                output_dir=out_dir,
+                config=config,
+                use_llm=task.use_llm,
+                model_key=task.model_key,
+                on_event=_on_event,
             )
-            writer.write(results)
-            diff_result = writer.write_diff(results, diff_path)
-            generate_report(results, input_path.name, report_path)
-            parser.close()
-            return diff_result
 
-        t_w0 = time.time()
-        diff_result = await asyncio.to_thread(_write_output)
-        t_write = time.time() - t_w0
-        task.output_answered = str(answered_path)
-        if diff_result:
-            task.output_diff = str(diff_path)
-        task.output_report = str(report_path)
-        logger.info("[%s] Output written (%.1fs): %s", task.task_id, t_write, answered_path.name)
-        task.log_info(f"输出文件生成完成 ({t_write:.1f}s): {answered_path.name}")
-
-        # --- Done ---
-        level_counts = Counter(r.match_level for r in results)
+        result = await asyncio.to_thread(_run_pipeline)
+        summary = result.summary
+        _update_counts(summary)
         task.status = TaskStatus.COMPLETED
         t_total = time.time() - t_start
         task.progress_msg = (
-            f"完成！共 {task.total_cases} 条：精确 {level_counts.get(MatchLevel.EXACT, 0)} / "
-            f"参考 {level_counts.get(MatchLevel.SEMANTIC_REF, 0)} / "
-            f"LLM {level_counts.get(MatchLevel.LLM_INFERRED, 0)} / "
-            f"新增 {level_counts.get(MatchLevel.NEW_CASE, 0)}"
+            f"完成！共 {task.total_cases} 条：精确 {summary.get('exact', 0)} / "
+            f"参考 {summary.get('semantic_ref', 0)} / "
+            f"LLM {summary.get('llm_inferred', 0)} / "
+            f"新增 {summary.get('new_case', 0)}"
         )
         logger.info(
             "[%s] COMPLETED in %.1fs — exact=%d ref=%d llm=%d new=%d",
             task.task_id, t_total,
-            level_counts.get(MatchLevel.EXACT, 0),
-            level_counts.get(MatchLevel.SEMANTIC_REF, 0),
-            level_counts.get(MatchLevel.LLM_INFERRED, 0),
-            level_counts.get(MatchLevel.NEW_CASE, 0),
+            summary.get("exact", 0),
+            summary.get("semantic_ref", 0),
+            summary.get("llm_inferred", 0),
+            summary.get("new_case", 0),
         )
         task.log_info(
             f"全部完成！总耗时 {t_total:.1f}s — "
-            f"精确 {level_counts.get(MatchLevel.EXACT, 0)} / "
-            f"参考 {level_counts.get(MatchLevel.SEMANTIC_REF, 0)} / "
-            f"LLM {level_counts.get(MatchLevel.LLM_INFERRED, 0)} / "
-            f"新增 {level_counts.get(MatchLevel.NEW_CASE, 0)}"
+            f"精确 {summary.get('exact', 0)} / "
+            f"参考 {summary.get('semantic_ref', 0)} / "
+            f"LLM {summary.get('llm_inferred', 0)} / "
+            f"新增 {summary.get('new_case', 0)}"
         )
 
     except Exception as e:

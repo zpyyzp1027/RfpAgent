@@ -7,16 +7,12 @@ from rich.console import Console
 from rich.table import Table
 
 from rfp_agent.config import AppConfig
-from rfp_agent.models import MatchLevel, MatchResult
 from rfp_agent.parser.template_loader import load_template, list_templates
-from rfp_agent.parser.excel_parser import ExcelParser
 from rfp_agent.parser.normalizer import normalize_case_id, extract_base_id
 from rfp_agent.kb.store import KnowledgeStore
 from rfp_agent.kb.vector_store import VectorStore
 from rfp_agent.kb.importer import Importer
-from rfp_agent.engine.matcher import Matcher
-from rfp_agent.output.excel_writer import ExcelWriter
-from rfp_agent.output.report import generate_report
+from rfp_agent.services.answering import answer_rfp
 
 console = Console()
 
@@ -93,116 +89,64 @@ def _print_import_result(result: dict):
 def answer(input_path, template, output_dir, min_confidence, use_llm):
     """Auto-answer an RFP document using the knowledge base."""
     config = AppConfig()
-    config.ensure_dirs()
 
     input_path = Path(input_path)
     output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
     tpl = load_template(template)
 
     console.print(f"\n[bold]Answering:[/bold] {input_path.name}")
     console.print(f"[bold]Template:[/bold] {tpl.operator} ({tpl.region})")
 
-    parser = ExcelParser(input_path, tpl)
-    parser.open()
-    cases = parser.parse()
-    console.print(f"[bold]Cases found:[/bold] {len(cases)}")
-
-    with KnowledgeStore(config.db_path) as store:
-        vs = VectorStore(config.chroma_dir)
-        vs.open()
-        matcher = Matcher(store, vector_store=vs)
-        results = matcher.match_batch(cases)
-
-        # Deep search: batch semantic search for NEW_CASE and SEMANTIC_MID
-        diff_cases = [
-            (i, r) for i, r in enumerate(results)
-            if r.match_level in (MatchLevel.NEW_CASE, MatchLevel.SEMANTIC_MID)
-        ]
-        if diff_cases:
-            console.print(
-                f"[bold]Deep searching {len(diff_cases)} unmatched cases in KB...[/bold]"
-            )
-            query_texts = [r.source_case.requirement_text for _, r in diff_cases]
-            all_hits = vs.search_batch(query_texts, n_results=5)
-
-            ref_count = 0
-            for (idx, r), hits in zip(diff_cases, all_hits):
-                if not hits:
-                    continue
-                best_id, best_score = hits[0]
-                if best_score >= 0.3:
-                    from rfp_agent.engine.confidence import compute_confidence
-                    matched = store.find_exact(normalize_case_id(best_id))
-                    if not matched:
-                        continue
-                    best_case = matched[0]
-                    results[idx] = MatchResult(
-                        source_case=r.source_case,
-                        matched_case=best_case,
-                        match_level=MatchLevel.SEMANTIC_REF,
-                        confidence=compute_confidence(MatchLevel.SEMANTIC_REF, best_score),
-                        similarity_score=best_score,
-                        notes=(
-                            f"Ref from KB (score={best_score:.3f}): "
-                            f"{best_case.case_id} | {best_case.response_status}"
-                        ),
-                    )
-                    ref_count += 1
-            console.print(
-                f"[bold]  -> {ref_count} cases matched via deep search, "
-                f"{len(diff_cases) - ref_count} truly new[/bold]"
-            )
-
-    if use_llm:
-        from rfp_agent.engine.llm_engine import create_llm
-        new_cases = [r for r in results if r.match_level == MatchLevel.NEW_CASE]
-        if new_cases:
-            console.print(f"[bold]Running LLM inference on {len(new_cases)} new cases...[/bold]")
-            llm = create_llm()
-            for r in new_cases:
-                similar = []
-                if vs.count() > 0:
-                    hits = vs.search(r.source_case.requirement_text, n_results=3)
-                    for hit_id, _ in hits:
-                        matched = store.find_exact(hit_id)
-                        similar.extend(matched)
-                llm_result = llm.infer(r.source_case, similar)
-                idx = results.index(r)
-                results[idx] = llm_result
-
-    if min_confidence > 0:
-        for r in results:
-            if r.confidence < min_confidence:
-                r.matched_case = None
-                r.notes += f" (below min confidence {min_confidence})"
-
-    output_file = output_dir / f"answered_{input_path.name}"
-    writer = ExcelWriter(
-        source_path=input_path,
-        output_path=output_file,
+    result = answer_rfp(
+        input_path=input_path,
         template=tpl,
-        header_row=parser.header_row,
-        column_map=parser.column_map,
+        output_dir=output_dir,
+        config=config,
+        min_confidence=min_confidence,
+        use_llm=use_llm,
+        on_event=_print_answer_event,
     )
-    writer.write(results)
 
-    diff_file = output_dir / f"diff_{input_path.name}"
-    diff_result = writer.write_diff(results, diff_file)
+    console.print(result.report)
 
-    parser.close()
+    console.print(f"\n[bold green]Output:[/bold green] {result.artifacts.answered_path}")
+    console.print(f"[bold green]Report:[/bold green] {result.artifacts.report_path}")
+    if result.artifacts.diff_path:
+        console.print(f"[bold green]Diff:  [/bold green] {result.artifacts.diff_path}")
 
-    report = generate_report(results, input_path.name)
-    console.print(report)
 
-    report_file = output_dir / f"report_{input_path.stem}.txt"
-    generate_report(results, input_path.name, report_file)
-
-    console.print(f"\n[bold green]Output:[/bold green] {output_file}")
-    console.print(f"[bold green]Report:[/bold green] {report_file}")
-    if diff_result:
-        console.print(f"[bold green]Diff:  [/bold green] {diff_result}")
+def _print_answer_event(event: str, payload: dict):
+    if event == "parse_complete":
+        console.print(f"[bold]Cases found:[/bold] {payload['total_cases']}")
+    elif event == "match_start":
+        console.print("[bold]Matching knowledge base...[/bold]")
+    elif event == "match_progress":
+        done = payload["done"]
+        total = payload["total"]
+        if done == total or done % 500 == 0:
+            console.print(
+                f"  matched {done}/{total} "
+                f"(exact/fuzzy {payload['exact_count']})"
+            )
+    elif event == "deep_search_start":
+        console.print(
+            f"[bold]Deep searching {payload['total_cases']} unmatched cases in KB...[/bold]"
+        )
+    elif event == "deep_search_complete":
+        console.print(
+            f"[bold]  -> {payload['ref_count']} cases matched via deep search, "
+            f"{payload['new_count']} truly new[/bold]"
+        )
+    elif event == "llm_start":
+        console.print(
+            f"[bold]Running LLM inference on {payload['total_cases']} new cases...[/bold]"
+        )
+    elif event == "llm_error":
+        console.print(
+            f"[yellow]LLM failed for {payload['case_id']}: {payload['error']}[/yellow]"
+        )
+    elif event == "write_start":
+        console.print("[bold]Writing output files...[/bold]")
 
 
 # ── kb ──────────────────────────────────────────────────

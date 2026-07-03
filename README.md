@@ -97,6 +97,7 @@ rfp_agent/
   parser/                # Excel/Word 解析和模板加载
   kb/                    # SQLite + ChromaDB 知识库
   engine/                # 匹配、置信度、LLM 推理
+  services/              # 可复用业务用例，如完整自动应答流水线
   output/                # Excel/Word 写回和报告生成
   templates/             # 运营商 YAML 模板
   web/                   # FastAPI Web 应用和静态页面

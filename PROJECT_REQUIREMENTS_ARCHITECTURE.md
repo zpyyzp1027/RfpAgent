@@ -338,6 +338,7 @@ flowchart LR
     models.py                    # CaseRecord、MatchResult、MatchLevel
     parser/
       template_loader.py         # YAML 模板加载
+      factory.py                 # 根据模板选择 Excel/Word/SoftBank 解析器
       excel_parser.py            # 通用 Excel parser + SoftBank parser
       word_parser.py             # Word parser
       normalizer.py              # case ID 归一化
@@ -349,6 +350,8 @@ flowchart LR
       matcher.py                 # 多级匹配引擎
       confidence.py              # 置信度计算
       llm_engine.py              # Claude / DeepSeek 推理和聊天
+    services/
+      answering.py               # CLI/Web 共用的自动应答流水线
     output/
       excel_writer.py            # Excel 写回与 diff
       word_writer.py             # Word 写回
