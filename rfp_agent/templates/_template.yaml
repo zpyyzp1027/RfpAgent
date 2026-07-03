@@ -1,0 +1,24 @@
+# Template configuration for a new operator
+# Copy this file and customize for your operator's RFP format
+
+operator: "Operator Name"
+region: "NA/EU/APAC/MEA/Global"
+format: excel  # excel or word
+
+# For Excel format
+header_row: 1  # 1-based row number containing column headers
+sheet_name: null  # null = use first sheet, or specify sheet name
+
+columns:
+  # Map standard fields to actual column header names in the RFP
+  case_id: "Test Case ID"        # required
+  requirement: "Description"      # required
+  response_status: "Status"       # required - column to write status
+  response_detail: "Comments"     # required - column to write details
+  category: ""                    # optional - test category/group
+  spec_reference: ""              # optional - 3GPP spec reference
+
+# For Word format (uncomment if format is word)
+# word:
+#   case_pattern: "^\\d+\\.\\d+"    # regex to identify case IDs in text
+#   table_based: true               # true if cases are in tables

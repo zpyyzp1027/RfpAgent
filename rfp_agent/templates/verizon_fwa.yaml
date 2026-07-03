@@ -1,0 +1,12 @@
+operator: Verizon
+region: NA
+format: excel
+header_row: 1
+sheet_name: "RFP Requirements20260618"
+columns:
+  case_id: "Key"
+  requirement: "Description"
+  response_status: "Vendor Compliance"
+  response_detail: "VBG SKU"
+  category: "Category / Module"
+  spec_reference: "Requirement Summary"

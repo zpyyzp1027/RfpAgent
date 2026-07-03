@@ -1,0 +1,12 @@
+operator: GCF
+region: Global
+format: excel
+header_row: 1
+columns:
+  case_id: "Test Case"
+  requirement: "Test Case Title"
+  response_status: "Result"
+  response_detail: "Remarks"
+  category: "Work Item"
+  spec_reference: "Spec"
+sheet_name: null

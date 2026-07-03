@@ -1,0 +1,24 @@
+operator: SoftBank
+region: JP
+format: excel
+header_row: 2
+sheet_name: "RFP"
+# SoftBank uses a hierarchical structure without standard case IDs:
+#   Col B = Section (e.g. "1. 本体", "2. Hardware")
+#   Col C = Subsection (e.g. "1.1. サイズ・形状・重量")
+#   Col D = Item number (e.g. "1. 本体形状") - optional, many rows lack this
+#   Col E = Requirement detail
+#   Col F = Priority (A=Must, B=Should, C=Option)
+#   Col G = Response for proposal 1 (A=OK, B=Conditional, C=Not supported)
+#   Col H = Notes for proposal 1
+#   Col I = Response for proposal 2
+#   Col J = Notes for proposal 2
+# Case IDs are synthesized as "SB-R{row}" since no unique ID column exists.
+custom_parser: softbank
+columns:
+  case_id: "__row_based__"
+  requirement: "SB要求詳細"
+  response_status: "回答"
+  response_detail: "備考欄"
+  category: "機能"
+  spec_reference: ""

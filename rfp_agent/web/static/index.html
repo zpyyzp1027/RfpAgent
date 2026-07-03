@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RFP Auto-Response Agent</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <!-- Header -->
+    <header class="header">
+        <div class="header-left">
+            <h1>📋 RFP Auto-Response Agent</h1>
+        </div>
+        <div class="header-right">
+            <select id="modelSelect" class="select-model" title="选择大模型">
+                <option value="claude-sonnet">Claude Sonnet</option>
+            </select>
+            <button id="btnKbStats" class="btn-icon" title="知识库统计">📊 KB</button>
+        </div>
+    </header>
+
+    <!-- Main content -->
+    <main class="main">
+        <!-- Chat area -->
+        <div class="chat-container" id="chatContainer">
+            <div class="chat-messages" id="chatMessages">
+                <div class="message bot">
+                    <div class="message-avatar">🤖</div>
+                    <div class="message-content">
+                        <p>欢迎使用 <strong>RFP 自动应答系统</strong>！</p>
+                        <p>您可以：</p>
+                        <ul>
+                            <li>📎 上传标书文件（Excel），系统会自动匹配知识库并生成应答</li>
+                            <li>🔍 输入功能名称查询支持状态，例如 "eSIM"、"VoLTE"、"5G SA"、"MIMO"</li>
+                            <li>💬 输入 Case ID 查详情，例如 "查询 EE-0030"</li>
+                            <li>🔄 切换右上角的大模型进行智能对话</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Input area -->
+        <div class="input-area">
+            <div class="input-options">
+                <select id="templateSelect" class="select-template" title="运营商模板">
+                    <option value="">自动检测模板</option>
+                </select>
+                <label class="checkbox-label">
+                    <input type="checkbox" id="useLlm" checked> LLM 推理
+                </label>
+            </div>
+            <div class="input-row">
+                <label class="btn-upload" title="上传标书文件">
+                    📎
+                    <input type="file" id="fileInput" accept=".xlsx,.xls,.xlsm" hidden>
+                </label>
+                <textarea id="messageInput" class="message-input" placeholder="输入消息，或上传标书文件..." rows="1"></textarea>
+                <button id="btnSend" class="btn-send" title="发送">▶</button>
+            </div>
+            <div id="filePreview" class="file-preview" style="display:none">
+                <span id="fileName"></span>
+                <button id="btnRemoveFile" class="btn-remove-file">✕</button>
+            </div>
+        </div>
+    </main>
+
+    <!-- KB Stats Modal -->
+    <div id="kbModal" class="modal" style="display:none">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>📊 知识库统计</h2>
+                <button class="modal-close" id="btnCloseModal">✕</button>
+            </div>
+            <div class="modal-body" id="kbModalBody">
+                加载中...
+            </div>
+        </div>
+    </div>
+
+    <!-- Drag overlay -->
+    <div id="dropOverlay" class="drop-overlay" style="display:none">
+        <div class="drop-content">📁 拖拽文件到此处上传</div>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

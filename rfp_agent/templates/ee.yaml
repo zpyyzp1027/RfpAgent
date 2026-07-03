@@ -1,0 +1,20 @@
+operator: EE
+region: EU
+format: excel
+header_row: 1
+sheets:
+  - "SIM-eSIM"
+  - "LTE-WCDMA-GSM"
+  - "RF Bands & Carrier Aggregation"
+  - "5G NSA"
+  - "5G SA"
+  - "RedCap"
+  - "Voice - Cellular & iWLAN"
+  - "Messaging & Supplimentary Serv"
+columns:
+  case_id: "ID"
+  requirement: "Requirement"
+  response_status: "Device Compliance / Support"
+  response_detail: "Vendor Comments"
+  category: "Section & Category"
+  spec_reference: "Title"

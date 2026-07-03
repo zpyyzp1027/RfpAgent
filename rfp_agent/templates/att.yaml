@@ -1,0 +1,12 @@
+operator: AT&T
+region: NA
+format: excel
+header_row: 13
+sheet_name: "COMPLIANCE MATRIX"
+columns:
+  case_id: "Requirement Tag"
+  requirement: "Description"
+  response_status: "Compliant?\nY / N"
+  response_detail: "Response DETAILS"
+  category: "Chapter Name"
+  spec_reference: "Section Name"

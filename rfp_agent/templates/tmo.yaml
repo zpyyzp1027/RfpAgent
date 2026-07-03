@@ -1,0 +1,12 @@
+operator: T-Mobile
+region: NA
+format: excel
+header_row: 1
+columns:
+  case_id: "TC ID"
+  requirement: "Test Purpose"
+  response_status: "Status"
+  response_detail: "Comments"
+  category: "Test Group"
+  spec_reference: "Reference"
+sheet_name: null

@@ -1,0 +1,12 @@
+operator: Verizon
+region: NA
+format: excel
+header_row: 1
+columns:
+  case_id: "Test Case ID"
+  requirement: "Test Case Description"
+  response_status: "Vendor Response"
+  response_detail: "Vendor Comments"
+  category: "Category"
+  spec_reference: "Specification Reference"
+sheet_name: null  # null = first sheet

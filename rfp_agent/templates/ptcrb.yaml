@@ -1,0 +1,12 @@
+operator: PTCRB
+region: Global
+format: excel
+header_row: 1
+columns:
+  case_id: "Test Case ID"
+  requirement: "Test Case Name"
+  response_status: "Status"
+  response_detail: "Comments"
+  category: "Category"
+  spec_reference: "Specification"
+sheet_name: null
