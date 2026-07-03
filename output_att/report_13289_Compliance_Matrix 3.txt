@@ -1,0 +1,46 @@
+============================================================
+  RFP Auto-Response Report
+============================================================
+  Input: 13289_Compliance_Matrix 3.xlsx
+  Total cases: 3618
+
+  Match Summary:
+    Exact match..............  3521 ( 97.3%)  [AUTO]
+    Ref from KB (deep).......    94 (  2.6%)  [REF]
+    New case.................     3 (  0.1%)  [MANUAL]
+
+  Auto-filled: 3521 (97.3%)
+  Need review: 97
+------------------------------------------------------------
+
+  NEW CASES (3):
+
+    1. [CDR-PER-703] CA SE Pass/Fail Criteria
+    2. [CDR-LBS-184] SvHealth Field
+    3. [CDR-911Z-144] Data stored on the cloud server
+
+  CASES NEEDING REVIEW (94):
+
+    1. [CDR-BAS-016] -> [CDR-SMCD-2100] (semantic_ref, conf=0.22)
+    2. [CDR-BAS-017] -> [CKT-SMCD-2100] (semantic_ref, conf=0.23)
+    3. [CDR-BAS-018] -> [CDR-CDS-046] (semantic_ref, conf=0.22)
+    4. [CDR-BAS-019] -> [CDR-SMCD-2110] (semantic_ref, conf=0.23)
+    5. [CDR-PER-700] -> [CDR-PER-800] (semantic_ref, conf=0.16)
+    6. [CDR-PER-710] -> [CDR-TEP-010] (semantic_ref, conf=0.13)
+    7. [CDR-PER-711] -> [CDR-PER-620] (semantic_ref, conf=0.15)
+    8. [CDR-PER-714] -> [CDR-E9WF-1400] (semantic_ref, conf=0.11)
+    9. [CDR-PER-712] -> [CDR-E9WF-1410] (semantic_ref, conf=0.15)
+    10. [CDR-PER-713] -> [CDR-USD-001] (semantic_ref, conf=0.13)
+    11. [CDR-PER-701] -> [CDR-NR1-290] (semantic_ref, conf=0.17)
+    12. [CDR-PER-702] -> [CDR-FLSH-014] (semantic_ref, conf=0.16)
+    13. [CDR-PER-704] -> [CDR-IR94-3100] (semantic_ref, conf=0.16)
+    14. [CDR-PER-705] -> [CDR-IMS-001] (semantic_ref, conf=0.18)
+    15. [CDR-PER-706] -> [CDR-NWS-299] (semantic_ref, conf=0.16)
+    16. [CDR-PER-708] -> [CDR-EPTT-424] (semantic_ref, conf=0.20)
+    17. [CDR-PER-709] -> [CDR-FLSH-014] (semantic_ref, conf=0.15)
+    18. [CDR-PER-715] -> [CDR-NR1-181] (semantic_ref, conf=0.14)
+    19. [CDR-PER-716] -> [CDR-DSDS-001] (semantic_ref, conf=0.14)
+    20. [CDR-PER-717] -> [CDR-DSDS-001] (semantic_ref, conf=0.18)
+    ... and 74 more
+
+============================================================

@@ -1,0 +1,35 @@
+2026-07-02 20:00:03  INFO   rfp_agent.web  Test log message: 日志测试
+2026-07-02 20:19:24  INFO   rfp_agent.web  RFP Agent Web started
+2026-07-02 20:19:24  INFO   rfp_agent.web    Log file : D:\AgentPrj\02RFPAgent\data\logs\web.log
+2026-07-02 20:19:24  INFO   rfp_agent.web    Uploads  : C:\Users\admin\AppData\Local\Temp\rfp_agent_uploads
+2026-07-02 20:19:24  INFO   rfp_agent.web    Output   : C:\Users\admin\AppData\Local\Temp\rfp_agent_output
+2026-07-02 20:19:42  INFO   rfp_agent.web  Chat: model=claude-sonnet msg=ai
+2026-07-02 20:19:42  INFO   rfp_agent.web  Chat routed to LLM: claude-sonnet
+2026-07-02 20:19:46  ERROR  rfp_agent.web  Chat LLM error: Error code: 429 - {'type': 'error', 'error': {'type': 'rate_limit_error', 'message': '用户限流：总额度不足（需要 $0.1000，体验额度 $0.0000 + 按量额度 $0.0685 = $0.0685）'}}
+2026-07-02 20:19:54  INFO   rfp_agent.web  Chat: model=claude-sonnet msg=nihao
+2026-07-02 20:19:54  INFO   rfp_agent.web  Chat routed to LLM: claude-sonnet
+2026-07-02 20:19:56  ERROR  rfp_agent.web  Chat LLM error: Error code: 429 - {'type': 'error', 'error': {'type': 'rate_limit_error', 'message': '用户限流：总额度不足（需要 $0.1000，体验额度 $0.0000 + 按量额度 $0.0685 = $0.0685）'}}
+2026-07-02 20:20:03  INFO   rfp_agent.web  Chat: model=claude-sonnet msg=volte 是否支持
+2026-07-02 20:20:04  INFO   rfp_agent.web  Chat routed to KB query
+2026-07-02 20:20:34  INFO   rfp_agent.web  [25d288ae3b2f] Task created: file=13289_Compliance_Matrix 3.xlsx tpl=att model=claude-sonnet llm=True
+2026-07-02 20:20:34  INFO   rfp_agent.web  [25d288ae3b2f] Phase: PARSING 13289_Compliance_Matrix 3.xlsx
+2026-07-02 20:20:35  INFO   rfp_agent.web  [25d288ae3b2f] Parsed 3618 cases in 0.9s
+2026-07-02 20:20:35  INFO   rfp_agent.web  [25d288ae3b2f] Phase: MATCHING
+2026-07-02 20:20:35  INFO   rfp_agent.web  [25d288ae3b2f] Match progress: 1000/3618 exact=952 (0.1s)
+2026-07-02 20:20:35  INFO   rfp_agent.web  [25d288ae3b2f] Match progress: 2000/3618 exact=1933 (0.2s)
+2026-07-02 20:20:35  INFO   rfp_agent.web  [25d288ae3b2f] Match progress: 3000/3618 exact=2909 (0.2s)
+2026-07-02 20:20:35  INFO   rfp_agent.web  [25d288ae3b2f] Match progress: 3618/3618 exact=3521 (0.3s)
+2026-07-02 20:20:41  INFO   rfp_agent.web  [25d288ae3b2f] Phase1 done (6.3s): exact=3521 fuzzy=0 semantic=19 unmatched=78
+2026-07-02 20:20:41  INFO   rfp_agent.web  [25d288ae3b2f] Phase: DEEP_SEARCH — 97 cases
+2026-07-02 20:20:47  INFO   rfp_agent.web  [25d288ae3b2f] Deep search done (6.1s): ref=95 new=2
+2026-07-02 20:20:47  INFO   rfp_agent.web  [25d288ae3b2f] Phase: LLM_INFERENCE — 2 cases, model=claude-sonnet
+2026-07-02 20:20:50  WARNING  rfp_agent.web  [25d288ae3b2f] LLM failed for CDR-LBS-184: Error code: 429 - {'type': 'error', 'error': {'type': 'rate_limit_error', 'message': '用户限流：总额度不足（需要 $0.1000，体验额度 $0.0000 + 按量额度 $0.0685 = $0.0685）'}}
+2026-07-02 20:20:50  INFO   rfp_agent.web  [25d288ae3b2f] LLM inferred 1/2: CDR-LBS-184
+2026-07-02 20:20:52  WARNING  rfp_agent.web  [25d288ae3b2f] LLM failed for CDR-911Z-144: Error code: 429 - {'type': 'error', 'error': {'type': 'rate_limit_error', 'message': '用户限流：总额度不足（需要 $0.1000，体验额度 $0.0000 + 按量额度 $0.0685 = $0.0685）'}}
+2026-07-02 20:20:52  INFO   rfp_agent.web  [25d288ae3b2f] LLM inferred 2/2: CDR-911Z-144
+2026-07-02 20:20:52  INFO   rfp_agent.web  [25d288ae3b2f] LLM done (4.9s): inferred=2
+2026-07-02 20:20:52  INFO   rfp_agent.web  [25d288ae3b2f] Phase: WRITING
+2026-07-02 20:20:54  INFO   rfp_agent.web  [25d288ae3b2f] Output written (1.9s): answered_13289_Compliance_Matrix 3.xlsx
+2026-07-02 20:20:54  INFO   rfp_agent.web  [25d288ae3b2f] COMPLETED in 20.1s — exact=3521 ref=95 llm=0 new=2
+2026-07-02 20:21:58  INFO   rfp_agent.web  Chat: model=claude-sonnet msg=MU-MIMO 是否支持
+2026-07-02 20:21:58  INFO   rfp_agent.web  Chat routed to KB query

@@ -1,0 +1,26 @@
+============================================================
+  RFP Auto-Response Report
+============================================================
+  Input: new_verizon_2025.xlsx
+  Total cases: 8
+
+  Match Summary:
+    Exact match..............     4 ( 50.0%)  [AUTO]
+    Fuzzy ID match...........     1 ( 12.5%)  [CONFIRM]
+    New case.................     3 ( 37.5%)  [MANUAL]
+
+  Auto-filled: 4 (50.0%)
+  Need review: 4
+------------------------------------------------------------
+
+  NEW CASES (3):
+
+    1. [TC-5G-ORAN-001] UE shall support O-RAN Fronthaul interface testing
+    2. [TC-5G-SLICE-001] UE shall support Network Slicing with URSP rules
+    3. [TC-5G-SEC-001] UE shall support SUPI concealment (SUCI)
+
+  CASES NEEDING REVIEW (1):
+
+    1. [TC-5G-NR-003_V2] -> [TC-5G-NR-003] (fuzzy_id, conf=0.85)
+
+============================================================

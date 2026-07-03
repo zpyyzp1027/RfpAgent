@@ -21,17 +21,9 @@ env/
 .env.*
 !.env.example
 
-# Local assistant/editor state
-.claude/
+# Local editor state
 .vscode/
 .idea/
-
-# Runtime data and generated outputs
-/data/kb/
-/data/logs/
-/output/
-/output_*/
-/test_output/
 
 # Temporary files
 *.tmp

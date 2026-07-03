@@ -586,6 +586,7 @@ Verizon 样例报告显示：
 | 向量库 ID 可能覆盖 | ChromaDB upsert 使用 normalized case ID；不同运营商/来源若 case ID 相同，向量文档可能互相覆盖 | 向量 ID 建议包含 operator/source，例如 `{operator}:{normalized_id}` |
 | Web 任务为内存存储 | 服务重启后任务状态丢失，输出放在系统临时目录 | 生产使用建议持久化 task 和输出索引 |
 | 缺少鉴权 | Web API 未见登录、权限、上传下载隔离 | 若部署到多人环境，需要增加认证、授权和文件访问控制 |
+| 本地数据已纳入仓库 | 当前按项目要求提交了 `data/kb/`、`data/logs/`、`output*/`、`test_output/` 和 `.claude/` | 上传公共仓库前需确认其中不含敏感客户数据、密钥或内部响应内容 |
 | LLM 依赖外部 API | API key、额度、限流会影响 LLM 聊天/推理 | 保持 LLM 可选，增加更明确的配置检查和失败统计 |
 | 中文编码需核验 | 当前终端和日志中多个中文字符串显示为乱码 | 建议统一源文件 UTF-8、检查历史保存编码、修复 UI/日志文案 |
 | 自动测试不足 | 只有 fixture 生成脚本，缺少 parser/matcher/output 的断言测试 | 补充单元测试和端到端样例测试 |
