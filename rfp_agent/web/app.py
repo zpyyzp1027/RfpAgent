@@ -5,6 +5,7 @@ import logging
 import shutil
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -80,6 +81,12 @@ class ChatRequest(BaseModel):
     history: list[dict] = []
     model: str = DEFAULT_MODEL
     stream: bool = True
+
+
+@dataclass
+class KBQueryResult:
+    handled: bool
+    reply: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -463,17 +470,17 @@ async def chat(body: ChatRequest):
 
     logger.info("Chat: model=%s msg=%s", model_key, message[:80])
 
-    # Check for KB queries that don't need LLM
-    kb_response = _try_kb_query(message)
-    if kb_response:
+    # KB/database queries are fully local. They must not fall through to LLM.
+    kb_result = _try_kb_query(message)
+    if kb_result.handled:
         logger.info("Chat routed to KB query")
         if stream:
             async def _gen():
-                escaped = kb_response.replace("\n", "\\n")
+                escaped = kb_result.reply.replace("\n", "\\n")
                 yield f"data: {escaped}\n\n"
                 yield "data: [DONE]\n\n"
             return StreamingResponse(_gen(), media_type="text/event-stream")
-        return {"reply": kb_response}
+        return {"reply": kb_result.reply}
 
     try:
         llm = create_llm(model_key)
@@ -522,7 +529,7 @@ def _friendly_llm_error(exc: Exception) -> str:
     return f"模型调用失败，请切换模型重试。（详情已记录到日志）"
 
 
-def _try_kb_query(message: str) -> Optional[str]:
+def _try_kb_query(message: str) -> KBQueryResult:
     """Handle KB queries without invoking LLM.
 
     Handles:
@@ -531,10 +538,12 @@ def _try_kb_query(message: str) -> Optional[str]:
     3. Feature/capability search: any text → semantic search in KB
     """
     import re
-    msg = message.strip().lower()
+    raw_msg = message.strip()
+    msg = raw_msg.lower()
+    explicit_kb_query = _is_explicit_kb_query(msg)
 
     # --- 1. KB stats ---
-    if any(kw in msg for kw in ["知识库", "kb", "数据库", "统计", "多少条", "多少数据"]):
+    if _is_kb_stats_query(msg):
         try:
             config.ensure_dirs()
             with KnowledgeStore(config.db_path) as store:
@@ -549,9 +558,9 @@ def _try_kb_query(message: str) -> Optional[str]:
                 lines.append("\n**按区域:**")
                 for reg, cnt in stats["by_region"].items():
                     lines.append(f"- {reg}: {cnt} 条")
-            return "\n".join(lines)
-        except Exception:
-            return None
+            return KBQueryResult(True, "\n".join(lines))
+        except Exception as exc:
+            return KBQueryResult(True, f"查询知识库统计失败：{exc}")
 
     # --- 2. Case ID lookup ---
     case_match = re.search(
@@ -559,8 +568,9 @@ def _try_kb_query(message: str) -> Optional[str]:
     )
     if not case_match:
         case_match = re.search(r"\b([A-Z][A-Z0-9]*[-_][A-Z0-9\-_.]+)\b", message)
-        if case_match and any(
-            kw in msg for kw in ["是什么", "什么意思", "what is", "explain", "解释"]
+        if case_match and (
+            explicit_kb_query
+            or any(kw in msg for kw in ["是什么", "什么意思", "what is", "explain", "解释"])
         ):
             pass
         else:
@@ -579,11 +589,11 @@ def _try_kb_query(message: str) -> Optional[str]:
                     base = extract_base_id(case_id)
                     exact = store.find_by_base_id(base)
                 if exact:
-                    return _format_case_results(exact, case_id)
+                    return KBQueryResult(True, _format_case_results(exact, case_id))
                 else:
-                    return f"知识库中未找到 case: **{case_id}**"
-        except Exception:
-            return None
+                    return KBQueryResult(True, f"知识库中未找到 case: **{case_id}**")
+        except Exception as exc:
+            return KBQueryResult(True, f"查询 case 失败：{exc}")
 
     # --- 3. Feature / capability search (semantic) ---
     # Skip greetings, help requests, and conversational messages
@@ -593,16 +603,16 @@ def _try_kb_query(message: str) -> Optional[str]:
         "功能", "你的功能",
     ]
     if len(msg) < 3 or any(msg.startswith(p) or msg == p for p in skip_patterns):
-        return None
+        return KBQueryResult(False)
     # Skip if the message is conversational (contains many Chinese chars + question)
-    if len(msg) > 15 and not re.search(r"[a-zA-Z0-9]{2,}", message):
-        return None
+    if not explicit_kb_query and len(msg) > 15 and not re.search(r"[a-zA-Z0-9]{2,}", message):
+        return KBQueryResult(False)
 
     # If the message looks like a feature query, do semantic search
     query_hints = [
-        "支持", "support", "是否", "能不能", "有没有", "能否",
+        "支持", "support", "是否", "能不能", "有没有", "能否", "数据库查询", "知识库查询",
         "comply", "complian",
-        "查一下", "查下", "搜索", "搜一下", "search", "find", "look",
+        "查询", "查一下", "查下", "查找", "搜索", "搜一下", "search", "find", "look",
     ]
     is_query = any(kw in msg for kw in query_hints)
 
@@ -619,19 +629,23 @@ def _try_kb_query(message: str) -> Optional[str]:
     )
     is_query = is_query or bool(tech_pattern)
 
-    if not is_query:
-        return None
+    if not (explicit_kb_query or is_query):
+        return KBQueryResult(False)
 
     try:
         config.ensure_dirs()
         vs = VectorStore(config.chroma_dir)
         vs.open()
         if vs.count() == 0:
-            return None
+            return KBQueryResult(True, "知识库为空，当前没有可查询的历史记录。")
 
-        hits = vs.search(message.strip(), n_results=10)
+        query_text = _clean_kb_search_query(raw_msg)
+        if not query_text:
+            return KBQueryResult(True, "请提供要查询的 case ID、功能点或需求描述。")
+
+        hits = vs.search(query_text, n_results=10)
         if not hits:
-            return f"知识库中未找到与 **{message.strip()}** 相关的内容。"
+            return KBQueryResult(True, f"知识库中未找到与 **{query_text}** 相关的内容。")
 
         with KnowledgeStore(config.db_path) as store:
             results = []
@@ -650,11 +664,52 @@ def _try_kb_query(message: str) -> Optional[str]:
                 results.append((c, score))
 
             if not results:
-                return f"知识库中未找到与 **{message.strip()}** 相关的内容。"
+                return KBQueryResult(True, f"知识库中未找到与 **{query_text}** 相关的内容。")
 
-            return _format_search_results(message.strip(), results)
-    except Exception:
-        return None
+            return KBQueryResult(True, _format_search_results(query_text, results))
+    except Exception as exc:
+        if explicit_kb_query:
+            return KBQueryResult(True, f"查询知识库失败：{exc}")
+        return KBQueryResult(False)
+
+
+def _is_explicit_kb_query(msg: str) -> bool:
+    return any(
+        kw in msg
+        for kw in [
+            "知识库",
+            "数据库",
+            "kb",
+            "历史记录",
+            "历史case",
+            "历史 case",
+            "历史响应",
+            "查库",
+            "库里",
+        ]
+    )
+
+
+def _is_kb_stats_query(msg: str) -> bool:
+    stats_keywords = ["统计", "多少条", "多少数据", "数据量", "总计", "总数", "有多少", "kb stats"]
+    if msg in ("kb", "知识库", "数据库"):
+        return True
+    return _is_explicit_kb_query(msg) and any(kw in msg for kw in stats_keywords)
+
+
+def _clean_kb_search_query(message: str) -> str:
+    import re
+
+    query = message.strip()
+    replacements = [
+        r"^(请)?(帮我)?(查询|查找|查看|搜索|搜一下|查一下|查下)\s*",
+        r"(知识库|数据库|kb|历史记录|历史case|历史 case|历史响应|查库|库里)",
+        r"(里面|中|里)",
+    ]
+    for pattern in replacements:
+        query = re.sub(pattern, " ", query, flags=re.IGNORECASE)
+    query = re.sub(r"\s+", " ", query).strip(" ：:，,。")
+    return query
 
 
 def _format_case_results(cases: list, query_id: str) -> str:
